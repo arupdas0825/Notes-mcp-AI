@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "NoteBridge · Save selection",
+  "version": "0.1.0",
+  "description": "Review selected conversation text in your local NoteBridge journal before saving.",
+  "permissions": ["contextMenus", "storage"],
+  "background": {"service_worker": "capture.js"},
+  "content_scripts": [{
+    "matches": ["http://127.0.0.1/*"],
+    "run_at": "document_start",
+    "js": ["preview.js"]
+  }]
+}
