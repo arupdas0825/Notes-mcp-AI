@@ -94,7 +94,7 @@ def run():
 
 if __name__=="__main__":
     with tempfile.TemporaryDirectory() as folder:
-        env = dict(os.environ,APP_ORIGIN=url,DATABASE=folder+"/test.sqlite",OPENAI_API_KEY="")
+        env = dict(os.environ,DATABASE_URL="",SIGNUP_CODE="",GEMINI_API_KEY="",ANTHROPIC_API_KEY="",APP_ORIGIN=url,DATABASE=folder+"/test.sqlite",OPENAI_API_KEY="")
         p = subprocess.Popen([sys.executable,"-m","uvicorn","main:app","--port","8123","--no-access-log"],env=env)
         try:
             for _ in range(60):

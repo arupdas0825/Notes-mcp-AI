@@ -1,0 +1,10 @@
+{
+  "name":"NoteBridge AI",
+  "short_name":"NoteBridge",
+  "display":"standalone",
+  "start_url":"/",
+  "scope":"/",
+  "theme_color":"#175d49",
+  "background_color":"#f7f7f2",
+  "icons":[{"src":"/icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]
+}

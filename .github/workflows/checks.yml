@@ -5,14 +5,36 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: journal
+          POSTGRES_PASSWORD: ci_only
+          POSTGRES_DB: checks
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U journal -d checks" --health-interval 4s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - run: pip install -r requirements.txt playwright==1.62.0
-      - run: python -m compileall -q *.py tests && node --check web/app.js
-      - run: python tests/check.py
+      - run: |
+          python -m compileall -q *.py tests
+          for f in web/*.js extension/*.js; do node --check "$f"; done
+          node tests/extension.js
+          python tests/check.py
+          python tests/worker.py
+          python tests/features.py
+      - run: python tests/features.py
+        env:
+          TEST_POSTGRES: postgresql://journal:ci_only@127.0.0.1:5432/checks
       - run: python -m playwright install --with-deps chromium
       - run: python tests/browser.py
+      - run: docker build -t notebridge:test .

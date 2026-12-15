@@ -9,6 +9,7 @@ global.chrome = {
   runtime: {onInstalled:handler('install'), onMessage:handler('read')},
   contextMenus: {onClicked:handler('click')},
   storage: {session:{
+    clear:async () => Object.keys(memory).forEach(k=>delete memory[k]),
     set:async obj => Object.assign(memory,obj),
     get:async key => ({[key]:memory[key]}),
     remove:async key => delete memory[key]
@@ -28,6 +29,21 @@ async function test(){
     assert.equal((await read()).text,'Hallo!')
     assert.equal(await read(),null)
   }
+  const source = {menuItemId:'review',selectionText:'Guten Tag',pageUrl:'https://chatgpt.com/c/lesson'}
+  const send = message => new Promise(resolve=>events.read(message,
+    {url:'http://127.0.0.1:8000/',frameId:0,tab:{id:opened}},resolve))
+  const grant = {space:'german',account:'user'}
+  await events.click(source,{id:99})
+  assert(!(await send('review')).quick)
+  assert(await send({...grant,action:'enable'}))
+  await events.click(source,{id:99})
+  assert.equal((await send('review')).quick.space,'german')
+  assert(await send({...grant,action:'verify'}))
+  await events.click({...source,pageUrl:source.pageUrl+'2'},{id:99})
+  assert(!(await send('review')).quick)
+  await events.click({menuItemId:'disable'})
+  await events.click(source,{id:99})
+  assert(!(await send('review')).quick)
   console.log('Selection origin and one-time handoff checks passed')
 }
 test()

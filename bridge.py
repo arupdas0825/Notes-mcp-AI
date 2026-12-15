@@ -7,6 +7,7 @@ from mcp.server.fastmcp import FastMCP, Context
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
+from study import progress
 from store import ORIGIN, Import, Edit, db, ingest, update, search, space
 
 mcp = FastMCP("NoteBridge",stateless_http=True,json_response=True,streamable_http_path="/",
@@ -124,5 +125,8 @@ def get_context(ctx:Context,workspace:str,goal:str) -> dict:
 
 @mcp.tool(annotations=read)
 def get_learning_progress(ctx:Context,workspace:str) -> dict:
-    """Count active lessons and show the last three dated lesson snippets."""
-    return matches(ctx,workspace,"",3,True)
+    """Return recent lessons, study streak, review focus and a suggested next step."""
+    with grant(ctx,workspace,"read") as (c,g):
+        report = progress(c,g["owner"],workspace)
+        report["notes"] = report.pop("recent")
+        return dict(report,count=report["lessons"])

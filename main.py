@@ -1,4 +1,8 @@
 import asyncio
+import os
+import study
+import oauth
+from store import PROVIDERS
 import hashlib
 import hmac
 import secrets
@@ -28,7 +32,7 @@ if not secure and urlsplit(ORIGIN).hostname not in ("localhost","127.0.0.1"):
 async def lifespan(app):
     migrate()
     async with mcp.session_manager.run():
-        job = asyncio.create_task(worker())
+        job = app.state.worker = asyncio.create_task(worker())
         try:
             yield
         finally:
@@ -47,7 +51,7 @@ async def guard(request: Request, call_next):
     path = request.url.path
     if headers.get("host") != urlsplit(ORIGIN).netloc or headers.get("origin",ORIGIN)!=ORIGIN:
         return JSONResponse({"detail":"Origin denied"},403)
-    if request.method not in ("GET","HEAD") and not path.startswith("/mcp") and headers.get("x-notebridge")!="1":
+    if request.method not in ("GET","HEAD") and path not in ("/oauth/token","/oauth/register") and not path.startswith("/mcp") and headers.get("x-notebridge")!="1":
         return JSONResponse({"detail":"Request denied"},403)
     if request.method in ("POST","PATCH","PUT"):
         size = headers.get("content-length","")
@@ -66,10 +70,13 @@ async def guard(request: Request, call_next):
         with db() as c:
             if not c.execute("select 1 from grants where hash=? and expires>?",
                              (auth_hash(request),time.time())).fetchone():
-                return JSONResponse({"detail":"Bearer token required"},401,headers={"WWW-Authenticate":"Bearer"})
+                return JSONResponse({"detail":"Bearer token required"},401,headers={"WWW-Authenticate":f'Bearer resource_metadata="{ORIGIN}/.well-known/oauth-protected-resource/mcp/"'})
     response = await call_next(request)
     response.headers.update({"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
         "Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"})
+    response.headers["Permissions-Policy"]="microphone=(self), camera=(), geolocation=()"
+    if secure:
+        response.headers["Strict-Transport-Security"]="max-age=31536000"
     return response
 
 
@@ -91,6 +98,7 @@ class Login(Input):
     email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$",max_length=254)
     password: str = Field(min_length=10,max_length=256)
     signup: bool
+    invite: str = ""
     timezone: str = "UTC"
 
 
@@ -108,6 +116,9 @@ def login(data: Login):
     token = secrets.token_urlsafe(36)
     with db(True) as c:
         if data.signup:
+            invite = os.getenv("SIGNUP_CODE","")
+            if (secure and not invite) or (invite and not hmac.compare_digest(invite.encode(),data.invite.encode())):
+                raise HTTPException(403,"Registration requires a valid invitation")
             if user:
                 raise HTTPException(409,"Account unavailable")
             try:
@@ -136,7 +147,8 @@ def logout(request: Request):
 @api.get("/home")
 def home(u=Depends(owner)):
     with db() as c:
-        return dict(profile=one(c,"select email,timezone,language,retain from users where id=?",u),ai=AI,
+        return dict(engines=PROVIDERS,semantic=bool(os.getenv("EMBEDDING_MODEL") and os.getenv("OPENAI_API_KEY")),
+            account=u,profile=one(c,"select email,timezone,language,retain from users where id=?",u),ai=AI,
             spaces=c.execute("select s.*, (select count(*) from notes where space=s.id and status='active') total from spaces s where owner=? order by created",(u,)).fetchall(),
             grants=c.execute("select id,space,scope,expires from grants where owner=? and expires>?",(u,time.time())).fetchall(),
             jobs=c.execute("select id,state,space,note,attempts,created from jobs where owner=? order by created desc limit 50",(u,)).fetchall())
@@ -145,7 +157,7 @@ def home(u=Depends(owner)):
 @api.patch("/settings")
 def settings(data: Settings,u=Depends(owner)):
     with db(True) as c:
-        c.execute("update users set timezone=?,language=?,retain=? where id=?",(data.timezone,data.language,data.retain,u))
+        c.execute("update users set timezone=?,language=?,retain=? where id=?",(data.timezone,data.language,int(data.retain),u))
 
 
 @api.post("/workspaces")
@@ -238,6 +250,8 @@ def discard(jid:str,u=Depends(owner)):
 def export(u=Depends(owner)):
     with db() as c:
         return dict(profile=one(c,"select email,language,timezone,retain from users where id=?",u),
+            cards=c.execute("select * from cards where owner=?",(u,)).fetchall(),
+            reviews=c.execute("select * from reviews where card in (select id from cards where owner=?)",(u,)).fetchall(),
             workspaces=c.execute("select * from spaces where owner=?",(u,)).fetchall(),
             notes=c.execute("select * from notes where owner=?",(u,)).fetchall(),
             revisions=c.execute("select * from history where note in (select id from notes where owner=?)",(u,)).fetchall(),
@@ -256,6 +270,17 @@ def delete(data:Confirmation,u=Depends(owner)):
         c.execute("delete from users where id=?",(u,))
 
 
+@app.get("/healthz")
+def health():
+    with db() as c:
+        one(c,"select version from versions where version=2")
+    if app.state.worker.done():
+        raise HTTPException(503,"Worker offline")
+    return {"status":"ready"}
+
+
+api.include_router(study.routes(owner))
+app.include_router(oauth.routes(owner))
 app.include_router(api)
 app.mount("/mcp",mcp.streamable_http_app())
 app.mount("/",StaticFiles(directory="web",html=True))

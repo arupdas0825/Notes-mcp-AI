@@ -53,6 +53,7 @@ function landing(signup=true){
   <p>Turn a long AI conversation into notes you can find again. Build your German journal, follow a coding project or pick up yesterday’s ideas.</p></section>
   <form class="card" id="auth"><h2>${signup?'Create your account':'Welcome back'}</h2>
   <p class="muted">${signup?'Start with a private workspace.':'Sign in to your journal.'}</p>
+  ${signup?field('invite','Invitation code · if required','','type="password" autocomplete="off"'):''}
   ${field('email','Email','','type="email" autocomplete="email" required')}
   ${field('password','Password · 10 or more characters','',`type="password" minlength="10" required autocomplete="${signup?'new':'current'}-password"`)}
   ${submit(signup?'Get started →':'Sign in')}${btn('switch',signup?'Already registered? Sign in':'Create an account','',signup?'login':'signup')}</form></div>
@@ -81,6 +82,7 @@ async function start(){
   await list()
   const hash=location.hash
   empty()
+  if(hash.startsWith('#authorize?'))return consent(hash)
   if(/^#[a-f0-9]{32}$/.test(hash))await openNote(hash.slice(1))
 }
 function sidebar(){
@@ -89,6 +91,9 @@ function sidebar(){
     <span class="kicker">Workspaces</span>
     ${home.spaces.map(s=>btn('space',`<small>${s.total}</small>${esc(s.name)}`,sid===s.id?'selected':'',s.id)).join('')}
     ${btn('add','＋ Workspace')}
+    <span class="kicker">Learning</span>
+    ${btn('study','Study desk')}${btn('tutor','Practice studio')}${btn('ask','Ask your notes')}
+    <a class="local" href="/offline.html">Offline drafts</a>
     <div class="foot">${btn('jobs','AI jobs · '+home.jobs.filter(j=>j.state!=='completed').length)}
     ${btn('connect','MCP access · '+home.grants.length)}${btn('settings','Settings & data')}
     ${btn('theme','◐ Theme')}${btn('logout','Sign out')}</div>`
@@ -159,7 +164,8 @@ function compose(){
     <label>Import .txt or .md to preview<input type="file" id="file" accept=".txt,.md"></label>
     <label>Markdown or transcript · review before saving<textarea rows="7" name="body" required maxlength="80000"></textarea></label>
     <p class="muted">Plain save keeps this text as the editable note.</p>
-    ${home.ai?`<label><input type="checkbox" name="ai"> Generate with OpenAI · sends your text and language. API fees may apply. Failed jobs keep input until discarded.</label>
+    ${home.ai?`<label><input type="checkbox" name="ai"> Generate with selected model · sends your text and language. API fees may apply. Failed jobs keep input until discarded.</label>
+    ${pick('engine','AI processor',engines())}
     ${pick('depth','AI detail',[['brief','Brief'],['detailed','Detailed']])}
     <label><input type="checkbox" name="retain" ${home.profile.retain?'checked':''}> Keep a separate transcript after AI processing</label>`:'<p class="muted">AI generation is off. Configure a server key and model to enable it.</p>'}
     ${submit('Save note')}</form>`)
@@ -197,7 +203,9 @@ async function openNote(id){
   const ticket=++opening
   const n=await api('notes/'+id)
   if(ticket!==opening)return
+  if(current?.id===id&&(dirty||saving))return
   await flush()
+  if(ticket!==opening||dirty||saving)return
   current=n
   history.replaceState(null,'','#'+id)
   $('shell').classList.add('open')
@@ -209,7 +217,7 @@ async function openNote(id){
     <hr><input aria-label="Tags" id="tags" placeholder="Add tags" value="${esc(n.tags)}" maxlength="300">
     <textarea class="body" id="body" maxlength="80000" aria-label="Markdown editor">${esc(n.body)}</textarea>
     <div class="row">${btn('save','Save','outline') }${btn('favorite',n.favorite?'★ Favorite':'☆ Favorite')}
-    ${btn('md','Export .md') }${btn('history','History')}
+    ${btn('md','Export .md') }${btn('print','Print / PDF')}${btn('docx','DOCX')}${btn('offline','Keep offline')}${btn('history','History')}
     ${n.source?btn('source','Transcript'):''}
     ${n.status==='active'?btn('archive','Archive'):btn('active','Restore')}
     ${n.status==='trash'?btn('purge','Delete forever','danger'):btn('trash','Trash','danger')}</div>`
@@ -272,7 +280,7 @@ function settings(){
 }
 function integrations(){
   if(!home.spaces.length)return spaceForm()
-  dialog('MCP access',`<p>For clients that accept bearer tokens. Use the URL below and send the token in the Authorization header. No automatic chat access.</p>
+  dialog('MCP access',`<p>For OAuth clients, register an approved callback on the server and connect to the URL below. For manual bearer clients, issue a token here. Use the URL below and send the token in the Authorization header. No automatic chat access.</p>
     <pre>${esc(location.origin)}/mcp/</pre>
     <form id="grant">${pick('space','Workspace',spaces(),sid)}
     ${pick('scope','Access',[['read','Read active notes'],['write','Create and append'],['both','Read and write']])}
@@ -307,6 +315,19 @@ document.addEventListener('click',async event=>{
   ++opening
   const n=current
   switch(a){
+    case 'study':return study(id||selectedSpace())
+    case 'deck':return study(modal.querySelector('[name=desk]').value,id)
+    case 'removeCard':{
+      const desk=modal.querySelector('[name=desk]').value
+      if(!confirm('Remove this card and its reviews?'))return
+      await api('cards/'+id,'DELETE')
+      return study(desk)
+    }
+    case 'print':return printNote(n)
+    case 'docx':location.href='/api/v1/notes/'+n.id+'/docx';return
+    case 'offline':return keepOffline(n,home.account)
+    case 'ask':return semanticSearch()
+    case 'tutor':return tutor()
     case 'open': modal.close();return openNote(id)
     case 'back': empty();return render()
     case 'save': return toast('Saved')
@@ -351,4 +372,31 @@ document.addEventListener('click',async event=>{
       empty()
   }
 })
-start().catch(e=>{landing();if(e.status!==401)toast(e.message)})
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>toast('Offline mode unavailable'))
+start().catch(e=>{
+  if(!navigator.onLine)return location.replace('/offline.html')
+  landing()
+  if(e.status!==401)toast(e.message)
+})
+
+// Refresh remote changes when returning from another device or tab.
+// Never replace an editor with unsaved text or while a modal is active.
+let refreshing=false
+async function syncJournal(){
+  if(refreshing||!home||!$('shell')||!navigator.onLine||document.hidden||dirty||saving||modal.open)return
+  refreshing=true
+  const selected=current
+  try{
+    await refresh()
+    const remote=rows.find(r=>r.id===selected?.id)
+    if(selected&&selected===current&&remote&&remote.version!==selected.version&&!dirty&&!saving&&!modal.open){
+      if(document.activeElement?.closest('#detail')){
+        $('state').textContent='New version · reopen before editing'
+      }else{
+        await openNote(selected.id)
+      }
+    }
+  }finally{refreshing=false}
+}
+window.addEventListener('focus',syncJournal)
+window.addEventListener('online',syncJournal)

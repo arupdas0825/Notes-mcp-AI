@@ -89,3 +89,21 @@ article,.shell.open .list{display:none}
 .shell.open article{display:block}
 input,textarea,select{font-size:16px}
 }
+.local{padding:9px 13px;text-decoration:none;font-weight:550}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin:14px 0}
+.metrics div{padding:13px 4px;text-align:center;border-radius:12px;background:var(--mint);font-size:12px}
+.metrics b{display:block;font:normal 30px Georgia}
+progress{accent-color:var(--green)}
+dialog .row{margin:12px 0}
+dialog summary{overflow-wrap:anywhere}
+dialog #sessionState{margin:0;color:var(--green)}
+#offline{max-width:740px;margin:7vh auto;padding:24px}
+#offline textarea{min-height:40vh}
+#offline a{display:inline-block;margin-bottom:20px}
+#print{display:none}
+@media print{
+  body{background:white;color:black}
+  body>*:not(#print){display:none!important}
+  #print{display:block}
+  #print pre{background:white;padding:0;white-space:pre-wrap}
+}

@@ -4,3 +4,6 @@ pydantic==2.13.4
 uvicorn==0.52.1
 httpx==0.28.1
 tzdata==2026.6
+psycopg[binary]==3.2.9
+python-docx==1.2.0
+python-multipart==0.0.32
