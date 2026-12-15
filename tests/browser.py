@@ -13,7 +13,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     server = subprocess.Popen([sys.executable,'-m','uvicorn','main:app','--port','8124','--no-access-log'],env=env)
     try:
         browser = pw.chromium.launch()
-        p = browser.new_page()
+        context = browser.new_context()
+        p = context.new_page()
         p.set_default_timeout(5000)
         p.on('pageerror',lambda err: print('Page error',err))
         p.on('dialog',lambda dialog: dialog.accept())
@@ -65,7 +66,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         click('Encrypt on device')
         expect(p.locator('#modal')).not_to_be_visible()
         p.evaluate('navigator.serviceWorker.ready.then(() => true)')
-        offline=browser.contexts[0].new_page()
+        offline=context.new_page()
         offline.goto(url+'/offline.html')
         offline.context.set_offline(True)
         offline.reload()
