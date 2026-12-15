@@ -1,0 +1,6 @@
+.env*
+!.env.example
+*.sqlite*
+__pycache__/
+.venv/
+*.pyc
